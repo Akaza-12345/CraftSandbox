@@ -21,7 +21,14 @@ export function PlayerController() {
     setPointerLocked,
     hasBlock,
     playerPosition,
-    setPlayerPosition 
+    setPlayerPosition,
+    setPlayerRotation,
+    cameraMode,
+    toggleCameraMode,
+    isSprinting,
+    setSprinting,
+    isZooming,
+    setZooming,
   } = useVoxelGame();
   
   const [, getKeys] = useKeyboardControls<Controls>();
@@ -30,12 +37,18 @@ export function PlayerController() {
   const direction = useRef(new THREE.Vector3());
   const euler = useRef(new THREE.Euler(0, 0, 0, "YXZ"));
   const isOnGround = useRef(true);
+  const targetFov = useRef(75);
+  const currentFov = useRef(75);
   
-  const moveSpeed = 8;
+  const baseSpeed = 6;
+  const sprintMultiplier = 1.8;
   const jumpSpeed = 8;
   const gravity = 20;
   const playerHeight = 1.8;
   const playerRadius = 0.3;
+  
+  const thirdPersonDistance = 5;
+  const thirdPersonHeight = 2;
   
   const checkCollision = useCallback((x: number, y: number, z: number): boolean => {
     const blockX = Math.floor(x);
@@ -88,7 +101,9 @@ export function PlayerController() {
     euler.current.x -= event.movementY * sensitivity;
     euler.current.x = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, euler.current.x));
     camera.quaternion.setFromEuler(euler.current);
-  }, [camera, isPointerLocked, isInventoryOpen, isMenuOpen]);
+    
+    setPlayerRotation(euler.current.y);
+  }, [camera, isPointerLocked, isInventoryOpen, isMenuOpen, setPlayerRotation]);
   
   const handleClick = useCallback(() => {
     if (!isPointerLocked && !isInventoryOpen && !isMenuOpen) {
@@ -96,17 +111,52 @@ export function PlayerController() {
     }
   }, [gl.domElement, isPointerLocked, isInventoryOpen, isMenuOpen]);
   
+  const handleKeyDown = useCallback((e: KeyboardEvent) => {
+    if (isInventoryOpen || isMenuOpen) return;
+    
+    if (e.key === "p" || e.key === "P") {
+      if (isPointerLocked) {
+        toggleCameraMode();
+        console.log("Camera mode toggled");
+      }
+    }
+    
+    if (e.key === "Shift" && isPointerLocked) {
+      setSprinting(true);
+      console.log("Sprint started");
+    }
+    
+    if ((e.key === "v" || e.key === "V") && isPointerLocked) {
+      setZooming(true);
+      console.log("Zoom started");
+    }
+  }, [isInventoryOpen, isMenuOpen, isPointerLocked, toggleCameraMode, setSprinting, setZooming]);
+  
+  const handleKeyUp = useCallback((e: KeyboardEvent) => {
+    if (e.key === "Shift") {
+      setSprinting(false);
+    }
+    
+    if (e.key === "v" || e.key === "V") {
+      setZooming(false);
+    }
+  }, [setSprinting, setZooming]);
+  
   useEffect(() => {
     document.addEventListener("pointerlockchange", handlePointerLockChange);
     document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("keyup", handleKeyUp);
     gl.domElement.addEventListener("click", handleClick);
     
     return () => {
       document.removeEventListener("pointerlockchange", handlePointerLockChange);
       document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("keyup", handleKeyUp);
       gl.domElement.removeEventListener("click", handleClick);
     };
-  }, [handlePointerLockChange, handleMouseMove, handleClick, gl.domElement]);
+  }, [handlePointerLockChange, handleMouseMove, handleKeyDown, handleKeyUp, handleClick, gl.domElement]);
   
   useEffect(() => {
     if (isInventoryOpen || isMenuOpen) {
@@ -122,6 +172,18 @@ export function PlayerController() {
     if (!isPointerLocked || isInventoryOpen || isMenuOpen) return;
     
     const keys = getKeys();
+    
+    if (isZooming) {
+      targetFov.current = 30;
+    } else if (isSprinting && (keys.forward || keys.backward || keys.left || keys.right)) {
+      targetFov.current = 85;
+    } else {
+      targetFov.current = 75;
+    }
+    
+    currentFov.current += (targetFov.current - currentFov.current) * delta * 10;
+    (camera as THREE.PerspectiveCamera).fov = currentFov.current;
+    (camera as THREE.PerspectiveCamera).updateProjectionMatrix();
     
     direction.current.set(0, 0, 0);
     
@@ -143,8 +205,9 @@ export function PlayerController() {
     const moveX = right.x * direction.current.x + cameraDirection.x * -direction.current.z;
     const moveZ = right.z * direction.current.x + cameraDirection.z * -direction.current.z;
     
-    velocity.current.x = moveX * moveSpeed;
-    velocity.current.z = moveZ * moveSpeed;
+    const currentSpeed = isSprinting ? baseSpeed * sprintMultiplier : baseSpeed;
+    velocity.current.x = moveX * currentSpeed;
+    velocity.current.z = moveZ * currentSpeed;
     
     if (keys.jump && isOnGround.current) {
       velocity.current.y = jumpSpeed;
@@ -153,25 +216,29 @@ export function PlayerController() {
     
     velocity.current.y -= gravity * delta;
     
-    let newX = camera.position.x + velocity.current.x * delta;
-    let newY = camera.position.y - playerHeight + velocity.current.y * delta;
-    let newZ = camera.position.z + velocity.current.z * delta;
+    const currentPlayerPos = cameraMode === "first-person" 
+      ? [camera.position.x, camera.position.y - playerHeight, camera.position.z]
+      : playerPosition;
     
-    if (checkCollision(newX, camera.position.y - playerHeight, camera.position.z)) {
-      newX = camera.position.x;
+    let newX = currentPlayerPos[0] + velocity.current.x * delta;
+    let newY = currentPlayerPos[1] + velocity.current.y * delta;
+    let newZ = currentPlayerPos[2] + velocity.current.z * delta;
+    
+    if (checkCollision(newX, currentPlayerPos[1], currentPlayerPos[2])) {
+      newX = currentPlayerPos[0];
       velocity.current.x = 0;
     }
     
-    if (checkCollision(camera.position.x, newY, camera.position.z)) {
+    if (checkCollision(currentPlayerPos[0], newY, currentPlayerPos[2])) {
       if (velocity.current.y < 0) {
         isOnGround.current = true;
       }
-      newY = camera.position.y - playerHeight;
+      newY = currentPlayerPos[1];
       velocity.current.y = 0;
     }
     
-    if (checkCollision(camera.position.x, camera.position.y - playerHeight, newZ)) {
-      newZ = camera.position.z;
+    if (checkCollision(currentPlayerPos[0], currentPlayerPos[1], newZ)) {
+      newZ = currentPlayerPos[2];
       velocity.current.z = 0;
     }
     
@@ -186,8 +253,22 @@ export function PlayerController() {
       isOnGround.current = true;
     }
     
-    camera.position.set(newX, newY + playerHeight, newZ);
     setPlayerPosition([newX, newY, newZ]);
+    
+    if (cameraMode === "first-person") {
+      camera.position.set(newX, newY + playerHeight, newZ);
+    } else {
+      const cameraDir = new THREE.Vector3();
+      camera.getWorldDirection(cameraDir);
+      
+      const targetCamPos = new THREE.Vector3(
+        newX - cameraDir.x * thirdPersonDistance,
+        newY + playerHeight + thirdPersonHeight,
+        newZ - cameraDir.z * thirdPersonDistance
+      );
+      
+      camera.position.lerp(targetCamPos, delta * 8);
+    }
   });
   
   return null;

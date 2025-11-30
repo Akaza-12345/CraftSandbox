@@ -14,12 +14,25 @@ export function Block({ position, type }: BlockProps) {
   
   const blockData = BLOCK_TYPES[type];
   
-  const material = useMemo(() => {
-    return new THREE.MeshLambertMaterial({
-      color: blockData.color,
+  const materials = useMemo(() => {
+    const baseColor = new THREE.Color(blockData.color);
+    const darkerColor = baseColor.clone().multiplyScalar(0.7);
+    const lighterColor = baseColor.clone().multiplyScalar(1.1);
+    
+    const createMaterial = (color: THREE.Color) => new THREE.MeshLambertMaterial({
+      color: color,
       transparent: blockData.transparent || false,
-      opacity: blockData.transparent ? 0.7 : 1,
+      opacity: blockData.transparent ? 0.6 : 1,
     });
+    
+    return [
+      createMaterial(baseColor),
+      createMaterial(baseColor),
+      createMaterial(lighterColor),
+      createMaterial(darkerColor),
+      createMaterial(baseColor),
+      createMaterial(baseColor),
+    ];
   }, [blockData.color, blockData.transparent]);
   
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
@@ -30,7 +43,6 @@ export function Block({ position, type }: BlockProps) {
     if (e.button === 0) {
       if (position[1] > 0) {
         removeBlock(position[0], position[1], position[2]);
-        console.log("Block removed at", position);
       }
     } else if (e.button === 2) {
       if (e.face) {
@@ -43,7 +55,6 @@ export function Block({ position, type }: BlockProps) {
         
         if (newPos[1] > 0) {
           addBlock(newPos[0], newPos[1], newPos[2], selectedBlock);
-          console.log("Block placed at", newPos, "type:", selectedBlock);
         }
       }
     }
@@ -54,7 +65,7 @@ export function Block({ position, type }: BlockProps) {
       ref={meshRef}
       position={position}
       onPointerDown={handlePointerDown}
-      material={material}
+      material={materials}
       castShadow
       receiveShadow
     >
